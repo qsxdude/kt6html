@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>6КТ</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            line-height: 1.6;
+        }
+        .section {
+            margin: 30px 0;
+            padding: 20px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        button {
+            padding: 10px 15px;
+            margin: 5px;
+            cursor: pointer;
+        }
+        select, input {
+            padding: 8px;
+            margin: 5px;
+        }
+        .data-container {
+            margin: 15px 0;
+            padding: 15px;
+            border: 1px solid #eee;
+            min-height: 100px;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+        .message {
+            padding: 8px;
+            margin: 5px 0;
+            background: #f5f5f5;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+        .connected { background: #d4edda; }
+        .disconnected { background: #f8d7da; }
+        .error { background: #f8d7da; color: #721c24; padding: 10px; margin: 10px 0; }
+        .user-card, .post-card, .comment-card, .album-card {
+            padding: 10px;
+            margin: 10px 0;
+            border-left: 3px solid #007bff;
+            background: #f8f9fa;
+        }
+    </style>
+</head>
+<body>
+    <div class="section">
+        <h2>Fake API (JSONPlaceholder)</h2>
+        <select id="resource-select">
+            <option value="users">Пользователи</option>
+            <option value="posts">Посты</option>
+            <option value="comments">Комментарии</option>
+            <option value="albums">Альбомы</option>
+        </select>
+        <button id="load-data">Загрузить данные</button>
+        <div id="api-data" class="data-container">
+            Данные появятся здесь...
+        </div>
+    </div>
+
+    <div class="section">
+        <h2>WebSocket Чат</h2>
+        <div id="ws-status" class="status disconnected">Статус: Не подключено</div>
+        <div id="chat-messages" class="data-container">
+            <div class="message">Подключитесь к чату...</div>
+        </div>
+        <input type="text" id="message-input" placeholder="Введите сообщение..." disabled>
+        <button id="send-message" disabled>Отправить</button>
+        <button id="connect-ws">Подключиться</button>
+        <button id="disconnect-ws" disabled>Отключиться</button>
+    </div>
+
+    <div class="section">
+        <h2>Server-Sent Events</h2>
+        <div id="sse-status" class="status disconnected">Статус: Не подключено</div>
+        <button id="connect-sse">Подключиться к событиям</button>
+        <button id="disconnect-sse" disabled>Отключиться</button>
+        <div id="sse-data" class="data-container">
+            События появятся здесь...
+        </div>
+    </div>
+
+    <div class="section">
+        <h2>Управление соединениями</h2>
+        <button id="connect-all">Подключить все</button>
+        <button id="disconnect-all">Отключить все</button>
+        <button id="simulate-error">Сымитировать ошибку</button>
+    </div>
+
+    <script>
+        class WebTechnologiesApp {
+            constructor() {
+                this.wsConnection = null;
+                this.sseConnection = null;
+                this.isWsConnected = false;
+                this.isSseConnected = false;
+                this.mockSSEInterval = null;
+                
+                this.initializeEventListeners();
+            }
+
+            initializeEventListeners() {
+                document.getElementById('load-data').addEventListener('click', () => this.loadDataFromAPI());
+                
+                document.getElementById('connect-ws').addEventListener('click', () => this.connectWebSocket());
+                document.getElementById('disconnect-ws').addEventListener('click', () => this.disconnectWebSocket());
+                document.getElementById('send-message').addEventListener('click', () => this.sendMessage());
+                document.getElementById('message-input').addEventListener('keypress', (e) => {
+                    if (e.key === 'Enter') this.sendMessage();
+                });
+                
+                document.getElementById('connect-sse').addEventListener('click', () => this.connectSSE());
+                document.getElementById('disconnect-sse').addEventListener('click', () => this.disconnectSSE());
+               
+                document.getElementById('connect-all').addEventListener('click', () => this.connectAll());
+                document.getElementById('disconnect-all').addEventListener('click', () => this.disconnectAll());
+                document.getElementById('simulate-error').addEventListener('click', () => this.simulateError());
+            }
+
+            
+            async loadDataFromAPI() {
+                const resource = document.getElementById('resource-select').value;
+                const apiUrl = `https://jsonplaceholder.typicode.com/${resource}`;
+                const dataContainer = document.getElementById('api-data');
+                
+                dataContainer.innerHTML = 'Загрузка данных...';
+                
+                try {
+                    const response = await fetch(apiUrl);
+                    
+                    if (!response.ok) {
+                        throw new Error(`Ошибка HTTP: ${response.status}`);
+                    }
+                    
+                    const data = await response.json();
+                    this.displayAPIData(data, resource);
+                    
+                } catch (error) {
+                    this.showError(dataContainer, `Ошибка загрузки: ${error.message}`);
+                }
+            }
+
+            displayAPIData(data, resource) {
+                const container = document.getElementById('api-data');
+                
+                if (!data || data.length === 0) {
+                    container.innerHTML = 'Нет данных';
+                    return;
+                }
+                
+                let html = '';
+                const displayData = data.slice(0, 5);
+                
+                if (resource === 'users') {
+                    html = displayData.map(user => `
+                        <div class="user-card">
+                            <h3>${user.name}</h3>
+                            <p>Email: ${user.email}</p>
+                            <p>Телефон: ${user.phone}</p>
+                            <p>Город: ${user.address.city}</p>
+                        </div>
+                    `).join('');
+                } else if (resource === 'posts') {
+                    html = displayData.map(post => `
+                        <div class="post-card">
+                            <h3>${post.title}</h3>
+                            <p>${post.body}</p>
+                            <p>ID пользователя: ${post.userId}</p>
+                        </div>
+                    `).join('');
+                } else if (resource === 'comments') {
+                    html = displayData.map(comment => `
+                        <div class="comment-card">
+                            <h3>${comment.name}</h3>
+                            <p>${comment.body}</p>
+                            <p>Email: ${comment.email}</p>
+                            <p>ID поста: ${comment.postId}</p>
+                        </div>
+                    `).join('');
+                } else if (resource === 'albums') {
+                    html = displayData.map(album => `
+                        <div class="album-card">
+                            <h3>${album.title}</h3>
+                            <p>ID пользователя: ${album.userId}</p>
+                            <p>ID альбома: ${album.id}</p>
+                        </div>
+                    `).join('');
+                } else {
+                    html = displayData.map(item => `
+                        <div class="post-card">
+                            <h3>ID: ${item.id}</h3>
+                            <p>${JSON.stringify(item)}</p>
+                        </div>
+                    `).join('');
+                }
+                
+                container.innerHTML = html;
+            }
+
+           
+            connectWebSocket() {
+                const wsUrl = 'wss://echo.websocket.org';
+                
+                try {
+                    this.wsConnection = new WebSocket(wsUrl);
+                    this.updateWSStatus('Подключение...', 'disconnected');
+                    
+                    this.wsConnection.onopen = () => {
+                        this.isWsConnected = true;
+                        this.updateWSStatus('Подключено', 'connected');
+                        this.toggleWSControls(true);
+                        this.addChatMessage('server', 'Подключено к чату');
+                    };
+                    
+                    this.wsConnection.onmessage = (event) => {
+                        this.addChatMessage('server', `Эхо: ${event.data}`);
+                    };
+                    
+                    this.wsConnection.onclose = () => {
+                        this.isWsConnected = false;
+                        this.updateWSStatus('Отключено', 'disconnected');
+                        this.toggleWSControls(false);
+                    };
+                    
+                    this.wsConnection.onerror = (error) => {
+                        this.updateWSStatus('Ошибка подключения', 'disconnected');
+                        this.showError(document.getElementById('chat-messages'), 'WebSocket ошибка');
+                    };
+                    
+                } catch (error) {
+                    this.showError(document.getElementById('chat-messages'), 'Ошибка создания WebSocket');
+                }
+            }
+            disconnectWebSocket() {
+                if (this.wsConnection) {
+                    this.wsConnection.close();
+                    this.wsConnection = null;
+                }
+            }
+            sendMessage() {
+                const input = document.getElementById('message-input');
+                const message = input.value.trim();
+                
+                if (!message || !this.isWsConnected) return;
+                
+                this.wsConnection.send(message);
+                this.addChatMessage('user', message);
+                input.value = '';
+            }
+            addChatMessage(sender, text) {
+                const container = document.getElementById('chat-messages');
+                const messageDiv = document.createElement('div');
+                messageDiv.className = `message ${sender}`;
+                messageDiv.textContent = text;
+                container.appendChild(messageDiv);
+                container.scrollTop = container.scrollHeight;
+            }
+            updateWSStatus(message, status) {
+                const element = document.getElementById('ws-status');
+                element.textContent = `Статус: ${message}`;
+                element.className = `status ${status}`;
+            }
+            toggleWSControls(connected) {
+                document.getElementById('connect-ws').disabled = connected;
+                document.getElementById('disconnect-ws').disabled = !connected;
+                document.getElementById('message-input').disabled = !connected;
+                document.getElementById('send-message').disabled = !connected;
+            }
+
+
+            connectSSE() {
+                this.isSseConnected = true;
+                this.updateSSEStatus('Подключено', 'connected');
+                this.toggleSSEControls(true);
+                this.initializeMockSSE();
+            }
+            disconnectSSE() {
+                this.isSseConnected = false;
+                this.updateSSEStatus('Отключено', 'disconnected');
+                this.toggleSSEControls(false);
+                
+                if (this.mockSSEInterval) {
+                    clearInterval(this.mockSSEInterval);
+                }
+            }
+            initializeMockSSE() {
+                const events = [
+                    "Новый пользователь зарегистрирован",
+                    "Создан новый пост",
+                    "Получен новый комментарий",
+                    "Обновлен профиль пользователя",
+                    "Добавлена новая фотография"
+                ];
+                
+                this.mockSSEInterval = setInterval(() => {
+                    if (this.isSseConnected) {
+                        const randomEvent = events[Math.floor(Math.random() * events.length)];
+                        this.addSSEEvent(randomEvent);
+                    }
+                }, 3000);
+            }
+            addSSEEvent(message) {
+                const container = document.getElementById('sse-data');
+                const eventElement = document.createElement('div');
+                eventElement.className = 'event';
+                eventElement.innerHTML = `
+                    <div>${message}</div>
+                    <small>${new Date().toLocaleTimeString()}</small>
+                `;
+                container.appendChild(eventElement);
+            }
+            updateSSEStatus(message, status) {
+                const element = document.getElementById('sse-status');
+                element.textContent = `Статус: ${message}`;
+                element.className = `status ${status}`;
+            }
+            toggleSSEControls(connected) {
+                document.getElementById('connect-sse').disabled = connected;
+                document.getElementById('disconnect-sse').disabled = !connected;
+            }
+            connectAll() {
+                this.connectWebSocket();
+                this.connectSSE();
+            }
+            disconnectAll() {
+                this.disconnectWebSocket();
+                this.disconnectSSE();
+            }
+            simulateError() {
+                const containers = [
+                    document.getElementById('api-data'),
+                    document.getElementById('chat-messages'),
+                    document.getElementById('sse-data')
+                ];
+                
+                const randomContainer = containers[Math.floor(Math.random() * containers.length)];
+                this.showError(randomContainer, 'Тестовая ошибка: сервер недоступен');
+            }
+
+            showError(container, message) {
+                const errorDiv = document.createElement('div');
+                errorDiv.className = 'error';
+                errorDiv.textContent = message;
+                container.appendChild(errorDiv);
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            new WebTechnologiesApp();
+        });
+    </script>
+</body>
+</html>
